@@ -1,0 +1,242 @@
+@using PricePulse.Core.Data
+@using PricePulse.Core.Domain.Entities
+@using PricePulse.Core.Domain.Enums
+@using PricePulse.Core.Exceptions
+@using PricePulse.Core.Scraping
+@inject IUrlResolver UrlResolver
+@inject IScraperFactory ScraperFactory
+@inject PricePulseDbContext DbContext
+
+@if (IsOpen)
+{
+    <div class="modal fade show d-block" tabindex="-1" style="background-color: rgba(0,0,0,0.5);">
+        <div class="modal-dialog modal-dialog-centered modal-lg">
+            <div class="modal-content border-0 shadow">
+                <div class="modal-header">
+                    <h5 class="modal-title fw-bold">Добавить товар для отслеживания</h5>
+                    <button type="button" class="btn-close" aria-label="Close" @onclick="Close"></button>
+                </div>
+                <div class="modal-body">
+                    <div class="mb-3">
+                        <label class="form-label fw-semibold">Ссылка на товар или короткая ссылка</label>
+                        <div class="input-group">
+                            <input type="text" class="form-control" placeholder="https://www.wildberries.ru/catalog/... или ozon.ru/t/..." @bind="inputUrl" @bind:event="oninput" disabled="@isLoading" />
+                            <button class="btn btn-primary" type="button" @onclick="CheckProductAsync" disabled="@(string.IsNullOrWhiteSpace(inputUrl) || isLoading)">
+                                @if (isLoading)
+                                {
+                                    <span class="spinner-border spinner-border-sm me-1" role="status"></span>
+                                    <span>Проверка...</span>
+                                }
+                                else
+                                {
+                                    <span>Проверить</span>
+                                }
+                            </button>
+                        </div>
+                        <div class="form-text">Поддерживаются Wildberries, Ozon и Яндекс.Маркет (включая ссылки из кнопки «Поделиться»)</div>
+                    </div>
+
+                    @if (!string.IsNullOrWhiteSpace(errorMessage))
+                    {
+                        <div class="alert alert-danger py-2 mb-3">
+                            <i class="bi bi-exclamation-triangle-fill me-2"></i>@errorMessage
+                        </div>
+                    }
+
+                    @if (previewProduct is not null && resolvedInfo is not null)
+                    {
+                        <div class="card bg-light border-0 p-3 mb-3">
+                            <div class="row g-3 align-items-center">
+                                <div class="col-auto">
+                                    @if (!string.IsNullOrWhiteSpace(previewProduct.ImageUrl))
+                                    {
+                                        <img src="@previewProduct.ImageUrl" alt="@previewProduct.Title" class="rounded border bg-white p-1" style="width: 80px; height: 80px; object-fit: contain;" />
+                                    }
+                                    else
+                                    {
+                                        <div class="rounded border bg-white d-flex align-items-center justify-content-center" style="width: 80px; height: 80px;">
+                                            <i class="bi bi-box-seam fs-3 text-muted"></i>
+                                        </div>
+                                    }
+                                </div>
+                                <div class="col">
+                                    <div class="d-flex align-items-center gap-2 mb-1">
+                                        <span class="badge bg-secondary">@resolvedInfo.Marketplace</span>
+                                        <span class="badge @(previewProduct.InStock ? "bg-success" : "bg-danger")">
+                                            @(previewProduct.InStock ? "В наличии" : "Нет в наличии")
+                                        </span>
+                                    </div>
+                                    <h6 class="mb-1 text-truncate-2">@previewProduct.Title</h6>
+                                    <div class="d-flex align-items-baseline gap-2">
+                                        <span class="fs-5 fw-bold text-primary">@FormatPrice(previewProduct.CurrentPrice) ₽</span>
+                                        @if (previewProduct.OriginalPrice.HasValue && previewProduct.OriginalPrice.Value > previewProduct.CurrentPrice)
+                                        {
+                                            <span class="text-decoration-line-through text-muted small">@FormatPrice(previewProduct.OriginalPrice.Value) ₽</span>
+                                        }
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    }
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-outline-secondary" @onclick="Close" disabled="@isSaving">Отмена</button>
+                    <button type="button" class="btn btn-success" @onclick="SaveProductAsync" disabled="@(previewProduct is null || isSaving)">
+                        @if (isSaving)
+                        {
+                            <span class="spinner-border spinner-border-sm me-1" role="status"></span>
+                            <span>Сохранение...</span>
+                        }
+                        else
+                        {
+                            <span><i class="bi bi-check2-circle me-1"></i> Сохранить и отслеживать</span>
+                        }
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    [Parameter]
+    public bool IsOpen { get; set; }
+
+    [Parameter]
+    public EventCallback OnClose { get; set; }
+
+    [Parameter]
+    public EventCallback OnProductAdded { get; set; }
+
+    private string inputUrl = string.Empty;
+    private bool isLoading;
+    private bool isSaving;
+    private string? errorMessage;
+    private ResolvedUrlInfo? resolvedInfo;
+    private ScrapedProductInfo? previewProduct;
+
+    private async Task CheckProductAsync()
+    {
+        errorMessage = null;
+        previewProduct = null;
+        resolvedInfo = null;
+        isLoading = true;
+
+        try
+        {
+            resolvedInfo = await UrlResolver.ResolveAsync(inputUrl);
+            var scraper = ScraperFactory.GetScraper(resolvedInfo.Marketplace);
+            previewProduct = await scraper.ScrapeAsync(resolvedInfo.CanonicalUrl);
+        }
+        catch (MarketplaceUnavailableException ex)
+        {
+            errorMessage = $"Маркетплейс временно заблокировал доступ или запросил проверку защиты ({ex.Message}).";
+        }
+        catch (ProductNotFoundException ex)
+        {
+            errorMessage = $"Товар не найден на маркетплейсе ({ex.Message}). Проверьте правильность ссылки.";
+        }
+        catch (NotSupportedException)
+        {
+            errorMessage = "Данный маркетплейс пока не поддерживается. Поддерживаются Wildberries, Ozon и Яндекс.Маркет.";
+        }
+        catch (ArgumentException ex)
+        {
+            errorMessage = $"Некорректная ссылка на товар: {ex.Message}";
+        }
+        catch (Exception ex)
+        {
+            errorMessage = $"Ошибка проверки товара: {ex.Message}";
+        }
+        finally
+        {
+            isLoading = false;
+        }
+    }
+
+    private async Task SaveProductAsync()
+    {
+        if (resolvedInfo is null || previewProduct is null) return;
+
+        isSaving = true;
+        try
+        {
+            var defaultUser = DbContext.Users.FirstOrDefault();
+            if (defaultUser is null)
+            {
+                defaultUser = new User
+                {
+                    Email = "user@pricepulse.dev"
+                };
+                DbContext.Users.Add(defaultUser);
+                await DbContext.SaveChangesAsync();
+            }
+
+            var item = new TrackedItem
+            {
+                UserId = defaultUser.Id,
+                Title = previewProduct.Title,
+                Url = inputUrl,
+                CanonicalUrl = resolvedInfo.CanonicalUrl,
+                Marketplace = resolvedInfo.Marketplace,
+                Sku = resolvedInfo.Sku,
+                ImageUrl = previewProduct.ImageUrl,
+                CurrentPrice = previewProduct.CurrentPrice,
+                OriginalPrice = previewProduct.OriginalPrice,
+                InStock = previewProduct.InStock,
+                IsActive = true,
+                CreatedAt = DateTimeOffset.UtcNow,
+                LastCheckedAt = DateTimeOffset.UtcNow
+            };
+
+            var initialSnapshot = new PriceSnapshot
+            {
+                TrackedItemId = item.Id,
+                Price = previewProduct.CurrentPrice,
+                OriginalPrice = previewProduct.OriginalPrice,
+                InStock = previewProduct.InStock,
+                RawJson = previewProduct.RawData,
+                RecordedAt = DateTimeOffset.UtcNow
+            };
+            item.Snapshots.Add(initialSnapshot);
+
+            var rule = new NotificationRule
+            {
+                TrackedItemId = item.Id,
+                TargetPrice = null,
+                PercentDropThreshold = 5m,
+                NotifyOnInStock = true,
+                IsActive = true
+            };
+            item.NotificationRules.Add(rule);
+
+            DbContext.TrackedItems.Add(item);
+            await DbContext.SaveChangesAsync();
+
+            await OnProductAdded.InvokeAsync();
+            await Close();
+        }
+        catch (Exception ex)
+        {
+            errorMessage = $"Не удалось сохранить товар: {ex.Message}";
+        }
+        finally
+        {
+            isSaving = false;
+        }
+    }
+
+    private async Task Close()
+    {
+        inputUrl = string.Empty;
+        errorMessage = null;
+        previewProduct = null;
+        resolvedInfo = null;
+        await OnClose.InvokeAsync();
+    }
+
+    private static string FormatPrice(decimal price) =>
+        price.ToString("N0", System.Globalization.CultureInfo.GetCultureInfo("ru-RU"))
+             .Replace('\u00a0', ' ')
+             .Replace('\u202f', ' ');
+}

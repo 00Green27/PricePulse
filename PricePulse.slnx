@@ -1,0 +1,5 @@
+<Solution>
+  <Project Path="PricePulse.Core/PricePulse.Core.csproj" />
+  <Project Path="PricePulse.Tests/PricePulse.Tests.csproj" />
+  <Project Path="PricePulse.Web/PricePulse.Web.csproj" />
+</Solution>

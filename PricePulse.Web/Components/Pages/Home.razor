@@ -1,0 +1,216 @@
+﻿@page "/"
+@rendermode InteractiveServer
+@using Microsoft.EntityFrameworkCore
+@using PricePulse.Core.Data
+@using PricePulse.Core.Domain.Entities
+@using PricePulse.Core.Domain.Enums
+@using PricePulse.Web.Components
+@inject PricePulseDbContext DbContext
+
+<PageTitle>Дашборд | PricePulse</PageTitle>
+
+<div class="container-fluid py-2">
+    <!-- Header with Action -->
+    <div class="d-flex flex-wrap justify-content-between align-items-center mb-4 gap-3">
+        <div>
+            <h3 class="fw-bold mb-1">Мониторинг цен</h3>
+            <p class="text-muted mb-0">Отслеживание актуальных цен и скидок на Wildberries, Ozon и Яндекс.Маркете</p>
+        </div>
+        <button class="btn btn-primary btn-lg shadow-sm" @onclick="() => isAddModalOpen = true">
+            <i class="bi bi-plus-lg me-1"></i> Добавить товар
+        </button>
+    </div>
+
+    <!-- Summary Widgets -->
+    <div class="row g-3 mb-4">
+        <div class="col-sm-6 col-xl-3">
+            <div class="card border-0 shadow-sm p-3">
+                <div class="d-flex align-items-center">
+                    <div class="bg-primary bg-opacity-10 text-primary p-3 rounded me-3">
+                        <i class="bi bi-box-seam fs-3"></i>
+                    </div>
+                    <div>
+                        <small class="text-muted d-block">Всего товаров</small>
+                        <h4 class="fw-bold mb-0">@items.Count</h4>
+                    </div>
+                </div>
+            </div>
+        </div>
+        <div class="col-sm-6 col-xl-3">
+            <div class="card border-0 shadow-sm p-3">
+                <div class="d-flex align-items-center">
+                    <div class="bg-success bg-opacity-10 text-success p-3 rounded me-3">
+                        <i class="bi bi-broadcast fs-3"></i>
+                    </div>
+                    <div>
+                        <small class="text-muted d-block">Активный мониторинг</small>
+                        <h4 class="fw-bold mb-0">@items.Count(i => i.IsActive)</h4>
+                    </div>
+                </div>
+            </div>
+        </div>
+        <div class="col-sm-6 col-xl-3">
+            <div class="card border-0 shadow-sm p-3">
+                <div class="d-flex align-items-center">
+                    <div class="bg-danger bg-opacity-10 text-danger p-3 rounded me-3">
+                        <i class="bi bi-graph-down-arrow fs-3"></i>
+                    </div>
+                    <div>
+                        <small class="text-muted d-block">Подешевели</small>
+                        <h4 class="fw-bold mb-0">@items.Count(i => i.OriginalPrice.HasValue && i.CurrentPrice < i.OriginalPrice.Value)</h4>
+                    </div>
+                </div>
+            </div>
+        </div>
+        <div class="col-sm-6 col-xl-3">
+            <div class="card border-0 shadow-sm p-3">
+                <div class="d-flex align-items-center">
+                    <div class="bg-warning bg-opacity-10 text-warning p-3 rounded me-3">
+                        <i class="bi bi-exclamation-octagon fs-3"></i>
+                    </div>
+                    <div>
+                        <small class="text-muted d-block">Нет в наличии</small>
+                        <h4 class="fw-bold mb-0">@items.Count(i => !i.InStock)</h4>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Active Chart if Selected -->
+    @if (selectedItem is not null)
+    {
+        <PriceChart Item="@selectedItem" Snapshots="@selectedSnapshots" OnClose="() => selectedItem = null" />
+    }
+
+    <!-- Search & Filter Controls -->
+    <div class="card border-0 shadow-sm mb-4">
+        <div class="card-body">
+            <div class="row g-2 align-items-center">
+                <div class="col-md-6 col-lg-7">
+                    <div class="input-group">
+                        <span class="input-group-text bg-white border-end-0">
+                            <i class="bi bi-search text-muted"></i>
+                        </span>
+                        <input type="text" class="form-control border-start-0" placeholder="Поиск по названию или артикулу..." @bind="searchQuery" @bind:event="oninput" />
+                    </div>
+                </div>
+                <div class="col-md-6 col-lg-5">
+                    <div class="btn-group w-100" role="group">
+                        <button type="button" class="btn @(selectedMarketplace == null ? "btn-dark" : "btn-outline-secondary")" @onclick="() => selectedMarketplace = null">
+                            Все
+                        </button>
+                        <button type="button" class="btn @(selectedMarketplace == MarketplaceType.Wildberries ? "btn-dark" : "btn-outline-secondary")" @onclick="() => selectedMarketplace = MarketplaceType.Wildberries">
+                            Wildberries
+                        </button>
+                        <button type="button" class="btn @(selectedMarketplace == MarketplaceType.Ozon ? "btn-dark" : "btn-outline-secondary")" @onclick="() => selectedMarketplace = MarketplaceType.Ozon">
+                            Ozon
+                        </button>
+                        <button type="button" class="btn @(selectedMarketplace == MarketplaceType.YandexMarket ? "btn-dark" : "btn-outline-secondary")" @onclick="() => selectedMarketplace = MarketplaceType.YandexMarket">
+                            Яндекс.Маркет
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Products Grid -->
+    @if (!filteredItems.Any())
+    {
+        <div class="text-center py-5 bg-white rounded shadow-sm">
+            <i class="bi bi-inbox fs-1 text-muted d-block mb-3"></i>
+            <h5 class="fw-semibold">Список отслеживания пуст</h5>
+            <p class="text-muted">Добавьте первый товар по ссылке с Wildberries, Ozon или Яндекс.Маркета.</p>
+            <button class="btn btn-outline-primary" @onclick="() => isAddModalOpen = true">
+                <i class="bi bi-plus-lg me-1"></i> Добавить товар
+            </button>
+        </div>
+    }
+    else
+    {
+        <div class="row row-cols-1 row-cols-sm-2 row-cols-md-3 row-cols-xl-4 g-4">
+            @foreach (var item in filteredItems)
+            {
+                <div class="col" @key="item.Id">
+                    <TrackedItemCard
+                        Item="@item"
+                        OnSelect="HandleSelectForChartAsync"
+                        OnToggleActive="HandleToggleActiveAsync"
+                        OnDelete="HandleDeleteAsync" />
+                </div>
+            }
+        </div>
+    }
+</div>
+
+<AddProductModal
+    IsOpen="@isAddModalOpen"
+    OnClose="() => isAddModalOpen = false"
+    OnProductAdded="LoadItemsAsync" />
+
+@code {
+    private List<TrackedItem> items = [];
+    private bool isAddModalOpen;
+    private string searchQuery = string.Empty;
+    private MarketplaceType? selectedMarketplace;
+
+    private TrackedItem? selectedItem;
+    private List<PriceSnapshot>? selectedSnapshots;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadItemsAsync();
+    }
+
+    private async Task LoadItemsAsync()
+    {
+        items = await DbContext.TrackedItems
+            .Include(t => t.NotificationRules)
+            .OrderByDescending(t => t.CreatedAt)
+            .ToListAsync();
+    }
+
+    private IEnumerable<TrackedItem> filteredItems => items.Where(i =>
+    {
+        if (selectedMarketplace.HasValue && i.Marketplace != selectedMarketplace.Value)
+            return false;
+
+        if (!string.IsNullOrWhiteSpace(searchQuery))
+        {
+            var matchTitle = i.Title.Contains(searchQuery, StringComparison.OrdinalIgnoreCase);
+            var matchSku = i.Sku.Contains(searchQuery, StringComparison.OrdinalIgnoreCase);
+            if (!matchTitle && !matchSku) return false;
+        }
+
+        return true;
+    });
+
+    private async Task HandleSelectForChartAsync(TrackedItem item)
+    {
+        selectedItem = item;
+        selectedSnapshots = await DbContext.PriceSnapshots
+            .Where(s => s.TrackedItemId == item.Id)
+            .OrderBy(s => s.RecordedAt)
+            .ToListAsync();
+    }
+
+    private async Task HandleToggleActiveAsync(TrackedItem item)
+    {
+        item.IsActive = !item.IsActive;
+        await DbContext.SaveChangesAsync();
+    }
+
+    private async Task HandleDeleteAsync(TrackedItem item)
+    {
+        if (selectedItem?.Id == item.Id)
+        {
+            selectedItem = null;
+            selectedSnapshots = null;
+        }
+
+        DbContext.TrackedItems.Remove(item);
+        await DbContext.SaveChangesAsync();
+        await LoadItemsAsync();
+    }
+}

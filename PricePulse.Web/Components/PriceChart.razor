@@ -1,0 +1,153 @@
+@using PricePulse.Core.Domain.Entities
+
+<div class="card shadow-sm border-0 mb-4">
+    <div class="card-header bg-white border-0 py-3 d-flex justify-content-between align-items-center">
+        <div>
+            <h5 class="mb-0 fw-bold">Динамика цены: @Item?.Title</h5>
+            <small class="text-muted">Артикул: @Item?.Sku | Площадка: @Item?.Marketplace</small>
+        </div>
+        <button type="button" class="btn-close" aria-label="Close" @onclick="OnClose"></button>
+    </div>
+    <div class="card-body">
+        @if (Snapshots is null || Snapshots.Count == 0)
+        {
+            <div class="text-center py-4 text-muted">
+                <i class="bi bi-clock-history fs-3 d-block mb-2"></i>
+                История снимков пока пуста. Первый снимок будет зафиксирован при ближайшей проверке.
+            </div>
+        }
+        else
+        {
+            <div class="row g-3 mb-3 text-center">
+                <div class="col-3">
+                    <div class="p-2 border rounded bg-light">
+                        <small class="text-muted d-block">Текущая</small>
+                        <span class="fw-bold fs-5 text-primary">@FormatPrice(CurrentPrice) ₽</span>
+                    </div>
+                </div>
+                <div class="col-3">
+                    <div class="p-2 border rounded bg-light">
+                        <small class="text-muted d-block">Минимум</small>
+                        <span class="fw-bold fs-5 text-success">@FormatPrice(MinPrice) ₽</span>
+                    </div>
+                </div>
+                <div class="col-3">
+                    <div class="p-2 border rounded bg-light">
+                        <small class="text-muted d-block">Средняя</small>
+                        <span class="fw-bold fs-5 text-secondary">@FormatPrice(AvgPrice) ₽</span>
+                    </div>
+                </div>
+                <div class="col-3">
+                    <div class="p-2 border rounded bg-light">
+                        <small class="text-muted d-block">Максимум</small>
+                        <span class="fw-bold fs-5 text-danger">@FormatPrice(MaxPrice) ₽</span>
+                    </div>
+                </div>
+            </div>
+
+            <div class="position-relative w-100" style="height: 250px;">
+                <svg viewBox="0 0 600 220" class="w-100 h-100" preserveAspectRatio="none">
+                    <defs>
+                        <linearGradient id="priceGradient" x1="0" y1="0" x2="0" y2="1">
+                            <stop offset="0%" stop-color="#0d6efd" stop-opacity="0.3" />
+                            <stop offset="100%" stop-color="#0d6efd" stop-opacity="0.0" />
+                        </linearGradient>
+                    </defs>
+
+                    <!-- Background Grid Lines -->
+                    <line x1="50" y1="20" x2="580" y2="20" stroke="#e9ecef" stroke-width="1" />
+                    <line x1="50" y1="100" x2="580" y2="100" stroke="#e9ecef" stroke-width="1" />
+                    <line x1="50" y1="180" x2="580" y2="180" stroke="#e9ecef" stroke-width="1" />
+
+                    <!-- Price Labels -->
+                    <text x="45" y="25" font-size="10" text-anchor="end" fill="#6c757d">@FormatPrice(MaxPrice)</text>
+                    <text x="45" y="105" font-size="10" text-anchor="end" fill="#6c757d">@FormatPrice((MaxPrice + MinPrice) / 2)</text>
+                    <text x="45" y="185" font-size="10" text-anchor="end" fill="#6c757d">@FormatPrice(MinPrice)</text>
+
+                    <!-- Area Fill -->
+                    <polygon points="@GetAreaPolygonPoints()" fill="url(#priceGradient)" />
+
+                    <!-- Price Line -->
+                    <polyline points="@GetPointsString()" fill="none" stroke="#0d6efd" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
+
+                    <!-- Data Points -->
+                    @foreach (var pt in GetPlotPoints())
+                    {
+                        <circle cx="@pt.X" cy="@pt.Y" r="5" fill="#0d6efd" stroke="#ffffff" stroke-width="2">
+                            <title>@pt.Date: @FormatPrice(pt.Price) ₽</title>
+                        </circle>
+                    }
+                </svg>
+            </div>
+        }
+    </div>
+</div>
+
+@code {
+    [Parameter]
+    public TrackedItem? Item { get; set; }
+
+    [Parameter]
+    public List<PriceSnapshot>? Snapshots { get; set; }
+
+    [Parameter]
+    public EventCallback OnClose { get; set; }
+
+    private decimal CurrentPrice => Snapshots?.LastOrDefault()?.Price ?? Item?.CurrentPrice ?? 0;
+    private decimal MinPrice => Snapshots is { Count: > 0 } ? Snapshots.Min(s => s.Price) : CurrentPrice;
+    private decimal MaxPrice => Snapshots is { Count: > 0 } ? Math.Max(Snapshots.Max(s => s.Price), MinPrice + 1) : CurrentPrice + 1;
+    private decimal AvgPrice => Snapshots is { Count: > 0 } ? Snapshots.Average(s => s.Price) : CurrentPrice;
+
+    private record PlotPoint(float X, float Y, decimal Price, string Date);
+
+    private List<PlotPoint> GetPlotPoints()
+    {
+        var list = new List<PlotPoint>();
+        if (Snapshots is null || Snapshots.Count == 0) return list;
+
+        var sorted = Snapshots.OrderBy(s => s.RecordedAt).ToList();
+        var minP = MinPrice;
+        var maxP = MaxPrice;
+        var rangeP = maxP - minP;
+        if (rangeP <= 0) rangeP = 1;
+
+        const float startX = 60f;
+        const float endX = 570f;
+        const float topY = 20f;
+        const float bottomY = 180f;
+        var rangeY = bottomY - topY;
+
+        for (var i = 0; i < sorted.Count; i++)
+        {
+            var s = sorted[i];
+            var x = sorted.Count == 1 ? (startX + endX) / 2 : startX + (endX - startX) * i / (sorted.Count - 1);
+            var normalizedP = (float)((s.Price - minP) / rangeP);
+            var y = bottomY - (normalizedP * rangeY);
+
+            list.Add(new PlotPoint(x, y, s.Price, s.RecordedAt.ToString("dd.MM HH:mm")));
+        }
+
+        return list;
+    }
+
+    private string GetPointsString()
+    {
+        var points = GetPlotPoints();
+        return string.Join(" ", points.Select(p => $"{p.X:F1},{p.Y:F1}"));
+    }
+
+    private string GetAreaPolygonPoints()
+    {
+        var points = GetPlotPoints();
+        if (points.Count == 0) return string.Empty;
+
+        var first = points.First();
+        var last = points.Last();
+        return $"{first.X:F1},180 {GetPointsString()} {last.X:F1},180";
+    }
+
+    private static string FormatPrice(decimal price) =>
+        price.ToString("N0", System.Globalization.CultureInfo.GetCultureInfo("ru-RU"))
+             .Replace('\u00a0', ' ')
+             .Replace('\u202f', ' ');
+}
